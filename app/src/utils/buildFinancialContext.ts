@@ -1,9 +1,11 @@
 import type { AppState, IncomeCalc } from '../types'
 import { fmt, calculateProjection } from '../calculations'
 
+const RECENT_TX_LIMIT = 200
+
 export function buildFinancialContext(state: AppState, calc: IncomeCalc): string {
   const {
-    expenses, investments, holdings,
+    expenses, investments, holdings, transactions,
     annualSalary, payPeriodsPerYear,
     annualReturnRate, age, retirementAge, withdrawalRate, surplusInvestedPct,
   } = state
@@ -98,6 +100,40 @@ export function buildFinancialContext(state: AppState, calc: IncomeCalc): string
     lines.push(`  Withdrawal rate: ${(withdrawalRate * 100).toFixed(1)}%`)
     lines.push(`  Projected portfolio at age ${retirementAge}: ${fmt(projection.projectedValue)}`)
     lines.push(`  Projected monthly income at retirement: ${fmt(projection.projectedMonthlyIncome)}/mo`)
+    lines.push('')
+  }
+
+  if (transactions.length > 0) {
+    const sorted = [...transactions].sort((a, b) => new Date(b.date).getTime() - new Date(a.date).getTime())
+    const oldest = sorted[sorted.length - 1].date
+    const newest = sorted[0].date
+
+    // spending totals by category (negative amounts = expenses)
+    const catTotals: Record<string, number> = {}
+    for (const t of sorted) {
+      if (t.amount < 0) {
+        catTotals[t.category] = (catTotals[t.category] ?? 0) + Math.abs(t.amount)
+      }
+    }
+    const catsSorted = Object.entries(catTotals).sort((a, b) => b[1] - a[1])
+
+    lines.push(`## Transactions (${transactions.length} total, ${oldest} – ${newest})`)
+    lines.push('### Spending by Category (all-time)')
+    for (const [cat, total] of catsSorted) {
+      lines.push(`  ${cat}: ${fmt(total)}`)
+    }
+    lines.push('')
+
+    const recent = sorted.slice(0, RECENT_TX_LIMIT)
+    lines.push(`### Recent Transactions (last ${recent.length})`)
+    for (const t of recent) {
+      const sign = t.amount < 0 ? '-' : '+'
+      const abs = fmt(Math.abs(t.amount))
+      const items = t.amazonItems?.length
+        ? ` [Amazon: ${t.amazonItems.map(i => i.name).join(', ')}]`
+        : ''
+      lines.push(`  ${t.date} | ${t.description} | ${t.category} | ${sign}${abs}${items}`)
+    }
     lines.push('')
   }
 

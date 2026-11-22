@@ -5,6 +5,40 @@ const Anthropic = require('@anthropic-ai/sdk').default
 
 const CLAUDE_MODEL = 'claude-sonnet-4-6'
 
+const SEARCH_TRANSACTIONS_TOOL = {
+  name: 'search_transactions',
+  description: 'Search the user\'s full transaction history by merchant name, description, or Amazon item name. Use this whenever the user asks about specific purchases, merchants, or wants to find transactions by name.',
+  input_schema: {
+    type: 'object',
+    properties: {
+      query: {
+        type: 'string',
+        description: 'Text to search for in transaction descriptions, merchant names, or Amazon item names (case-insensitive)',
+      },
+      category: {
+        type: 'string',
+        description: 'Optional: narrow results to a specific category (e.g. "Shopping", "Food & Drink", "Groceries")',
+      },
+      limit: {
+        type: 'number',
+        description: 'Max results to return (default 50, max 200)',
+      },
+    },
+    required: ['query'],
+  },
+}
+
+function searchTransactions(transactions, query, category, limit = 50) {
+  const q = query.toLowerCase()
+  const results = transactions.filter(t => {
+    const matchDesc = t.description.toLowerCase().includes(q)
+    const matchAmazon = t.amazonItems?.some(item => item.name.toLowerCase().includes(q))
+    const matchCat = !category || t.category.toLowerCase() === category.toLowerCase()
+    return (matchDesc || matchAmazon) && matchCat
+  })
+  return results.slice(0, Math.min(limit, 200))
+}
+
 const app = express()
 app.use(express.json({ limit: '10mb' }))
 
@@ -117,22 +151,54 @@ app.post('/api/chat', async (req, res) => {
 
   try {
     const client = new Anthropic({ apiKey: cfg.anthropicApiKey })
-    const stream = client.messages.stream({
-      model: CLAUDE_MODEL,
-      max_tokens: 1024,
-      system: `You are a personal finance assistant. The user has shared their financial data with you. Be concise, accurate, and actionable. Use specific numbers from the user's data when relevant. Format numbers as currency where appropriate.
+    const systemPrompt = `You are a personal finance assistant. The user has shared their financial data with you. Be concise, accurate, and actionable. Use specific numbers from the user's data when relevant. Format numbers as currency where appropriate.
+
+When the user asks about specific purchases, merchants, or wants to find transactions by name or description, use the search_transactions tool.
 
 Here is the user's current financial data:
 
-${financialContext || 'No financial data provided.'}`,
-      messages: messages.map(m => ({ role: m.role, content: m.content })),
-    })
+${financialContext || 'No financial data provided.'}`
 
-    for await (const event of stream) {
-      if (event.type === 'content_block_delta' && event.delta.type === 'text_delta') {
-        res.write(`data: ${JSON.stringify({ text: event.delta.text })}\n\n`)
+    const turns = messages.map(m => ({ role: m.role, content: m.content }))
+
+    // Load transactions from the data file for tool execution
+    let allTransactions = []
+    try {
+      const dataFile = getDataFile()
+      allTransactions = JSON.parse(fs.readFileSync(dataFile, 'utf-8')).transactions ?? []
+    } catch { /* tool will return empty results */ }
+
+    // Agentic loop: run until end_turn (tool calls handled server-side)
+    while (true) {
+      const response = await client.messages.create({
+        model: CLAUDE_MODEL,
+        max_tokens: 1024,
+        system: systemPrompt,
+        tools: [SEARCH_TRANSACTIONS_TOOL],
+        messages: turns,
+      })
+
+      if (response.stop_reason === 'tool_use') {
+        const toolBlock = response.content.find(b => b.type === 'tool_use')
+        const { query, category, limit } = toolBlock.input
+        const results = searchTransactions(allTransactions, query, category, limit)
+        turns.push({ role: 'assistant', content: response.content })
+        turns.push({
+          role: 'user',
+          content: [{ type: 'tool_result', tool_use_id: toolBlock.id, content: JSON.stringify(results) }],
+        })
+        continue
       }
+
+      // end_turn — stream text back to client
+      for (const block of response.content) {
+        if (block.type === 'text') {
+          res.write(`data: ${JSON.stringify({ text: block.text })}\n\n`)
+        }
+      }
+      break
     }
+
     res.write('data: [DONE]\n\n')
     res.end()
   } catch (err) {
