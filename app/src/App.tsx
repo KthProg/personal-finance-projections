@@ -6,6 +6,7 @@ import InvestmentsSection from './components/InvestmentsSection'
 import PortfolioSection from './components/PortfolioSection'
 import IncomeSection from './components/IncomeSection'
 import BudgetingSection from './components/BudgetingSection'
+import CalendarSection from './components/CalendarSection'
 import ChatPanel from './components/ChatPanel'
 import './App.css'
 
@@ -32,7 +33,7 @@ const PAY_PERIODS = [
 ]
 
 type SaveStatus = 'saved' | 'saving' | 'error'
-type Tab = 'expenses' | 'investments' | 'income' | 'budgeting' | 'portfolio'
+type Tab = 'expenses' | 'investments' | 'income' | 'budgeting' | 'portfolio' | 'calendar'
 
 async function fetchState(): Promise<AppState> {
   const res = await fetch('/api/state')
@@ -265,6 +266,7 @@ export default function App() {
         <button className={`tab-btn ${tab === 'income'      ? 'active' : ''}`} onClick={() => setTab('income')}>Income &amp; Summary</button>
         <button className={`tab-btn ${tab === 'budgeting'   ? 'active' : ''}`} onClick={() => setTab('budgeting')}>Budgeting</button>
         <button className={`tab-btn ${tab === 'portfolio'   ? 'active' : ''}`} onClick={() => setTab('portfolio')}>Investments</button>
+        <button className={`tab-btn ${tab === 'calendar'    ? 'active' : ''}`} onClick={() => setTab('calendar')}>Calendar</button>
       </nav>
 
       <div className="income-strip">
@@ -355,6 +357,9 @@ export default function App() {
             calc={calc}
             payPeriodsPerYear={state.payPeriodsPerYear}
           />
+        )}
+        {tab === 'calendar' && (
+          <CalendarSection expenses={state.expenses} />
         )}
       </main>
 

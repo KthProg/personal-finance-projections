@@ -13,7 +13,7 @@ export interface Expense {
   amount: number // per-occurrence amount
   frequency: Frequency
   frequencyYears?: number // only used when frequency === 'every-x-years'
-  paymentDates: string[] // free-form: "14th", "Jan 26", "Jun 15, 2030"
+  paymentDates: string[] // ISO 8601: "YYYY-MM-DD"; legacy free-form strings still supported for display
   paymentMethod: string
   necessary: boolean
   isWithholding: boolean // tax withholding — separated in income waterfall

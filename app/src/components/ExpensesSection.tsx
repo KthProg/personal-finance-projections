@@ -1,6 +1,6 @@
 import { useState } from 'react'
 import type { Expense, Frequency } from '../types'
-import { toMonthly, frequencyLabel, fmt } from '../calculations'
+import { toMonthly, frequencyLabel, fmt, ordinal } from '../calculations'
 import { calculateExpenseTotals } from '../calculations'
 import { EXPENSE_CATEGORIES } from '../constants'
 
@@ -32,6 +32,22 @@ const BLANK_EXPENSE: Omit<Expense, 'id'> = {
   paymentMethod: '', necessary: true, isWithholding: false, expenseCategory: '',
 }
 
+function formatDate(d: string, frequency: Frequency = 'every-x-years'): string {
+  if (/^\d{4}-\d{2}-\d{2}$/.test(d)) {
+    const [y, m, day] = d.split('-').map(Number)
+    const date = new Date(y, m - 1, day)
+    if (frequency === 'monthly' || frequency === 'weekly' || frequency === 'bi-weekly') {
+      return ordinal(day)
+    }
+    const mon = date.toLocaleDateString('en-US', { month: 'short' })
+    if (frequency === 'quarterly' || frequency === 'bi-annually' || frequency === 'annually') {
+      return `${mon} ${ordinal(day)}`
+    }
+    return `${mon} ${ordinal(day)}, ${y}`
+  }
+  return d // legacy free-form strings displayed as-is
+}
+
 export default function ExpensesSection({ expenses, paymentMethods, payPeriodsPerYear, onChange, onMethodsChange }: Props) {
   const [editingId, setEditingId] = useState<string | null>(null)
   const [draft, setDraft]         = useState<Omit<Expense, 'id'>>(BLANK_EXPENSE)
@@ -40,6 +56,8 @@ export default function ExpensesSection({ expenses, paymentMethods, payPeriodsPe
   const [newMethod, setNewMethod]     = useState('')
   const [showMethodEditor, setShowMethodEditor] = useState(false)
   const [filterGroup, setFilterGroup] = useState<'all' | 'withholding' | 'regular' | 'necessary' | 'unnecessary'>('all')
+  const [dragId, setDragId] = useState<string | null>(null)
+  const [dragOverId, setDragOverId] = useState<string | null>(null)
 
   const totals = calculateExpenseTotals(expenses, payPeriodsPerYear)
 
@@ -64,11 +82,14 @@ export default function ExpensesSection({ expenses, paymentMethods, payPeriodsPe
 
   function saveEdit() {
     if (!draft.name.trim()) return
+    const finalDates = newDateText.trim()
+      ? [...draft.paymentDates, newDateText.trim()]
+      : draft.paymentDates
+    const saved = { ...draft, paymentDates: finalDates }
     if (editingId) {
-      onChange(expenses.map(e => e.id === editingId ? { ...draft, id: editingId } : e))
+      onChange(expenses.map(e => e.id === editingId ? { ...saved, id: editingId } : e))
     } else {
-      const id = `exp-${Date.now()}`
-      onChange([...expenses, { ...draft, id }])
+      onChange([...expenses, { ...saved, id: `exp-${Date.now()}` }])
     }
     setEditingId(null)
     setIsAdding(false)
@@ -99,6 +120,27 @@ export default function ExpensesSection({ expenses, paymentMethods, payPeriodsPe
     onMethodsChange(paymentMethods.filter(pm => pm !== m))
   }
 
+  function handleDrop(targetId: string) {
+    if (!dragId || dragId === targetId) {
+      setDragId(null)
+      setDragOverId(null)
+      return
+    }
+    const from = expenses.findIndex(e => e.id === dragId)
+    const to   = expenses.findIndex(e => e.id === targetId)
+    if (from === -1 || to === -1) {
+      setDragId(null)
+      setDragOverId(null)
+      return
+    }
+    const updated = [...expenses]
+    const [item] = updated.splice(from, 1)
+    updated.splice(to, 0, item)
+    onChange(updated)
+    setDragId(null)
+    setDragOverId(null)
+  }
+
   const visible = expenses.filter(e => {
     if (filterGroup === 'withholding') return e.isWithholding
     if (filterGroup === 'regular')     return !e.isWithholding
@@ -109,6 +151,7 @@ export default function ExpensesSection({ expenses, paymentMethods, payPeriodsPe
 
   const formRow = (
     <tr className="form-row">
+      <td className="drag-col" />
       <td>
         <input
           autoFocus
@@ -158,16 +201,16 @@ export default function ExpensesSection({ expenses, paymentMethods, payPeriodsPe
         <div className="date-list">
           {draft.paymentDates.map((d, i) => (
             <span key={i} className="date-tag">
-              {d}
+              {formatDate(d, draft.frequency)}
               <button className="tag-remove" onClick={() => removeDate(i)}>×</button>
             </span>
           ))}
           <div className="date-add-row">
             <input
+              type="date"
               className="date-input"
               value={newDateText}
               onChange={e => setNewDateText(e.target.value)}
-              placeholder="e.g. 14th, Jan 26"
               onKeyDown={e => { if (e.key === 'Enter') { e.preventDefault(); addDate() } }}
             />
             <button className="btn-mini" onClick={addDate}>+</button>
@@ -272,10 +315,16 @@ export default function ExpensesSection({ expenses, paymentMethods, payPeriodsPe
         ))}
       </div>
 
-      <div className="table-wrap">
+      <div
+        className="table-wrap"
+        onDragLeave={e => {
+          if (!e.currentTarget.contains(e.relatedTarget as Node)) setDragOverId(null)
+        }}
+      >
         <table className="expenses-table">
           <thead>
             <tr>
+              <th className="drag-col"></th>
               <th>Name</th>
               <th>Amount</th>
               <th>Frequency</th>
@@ -294,7 +343,27 @@ export default function ExpensesSection({ expenses, paymentMethods, payPeriodsPe
               editingId === exp.id
                 ? <tr key={exp.id} className="form-row">{formRow.props.children}</tr>
                 : (
-                  <tr key={exp.id} className={exp.isWithholding ? 'row-withholding' : ''}>
+                  <tr
+                    key={exp.id}
+                    className={[
+                      exp.isWithholding ? 'row-withholding' : '',
+                      dragOverId === exp.id ? 'row-drag-over' : '',
+                      dragId === exp.id ? 'row-dragging' : '',
+                    ].filter(Boolean).join(' ')}
+                    onDragOver={e => { e.preventDefault(); if (dragId) setDragOverId(exp.id) }}
+                    onDrop={() => handleDrop(exp.id)}
+                  >
+                    <td className="drag-col">
+                      <span
+                        className="drag-handle"
+                        draggable={true}
+                        onDragStart={e => {
+                          setDragId(exp.id)
+                          e.dataTransfer.effectAllowed = 'move'
+                        }}
+                        onDragEnd={() => { setDragId(null); setDragOverId(null) }}
+                      >⠿</span>
+                    </td>
                     <td>{exp.name}</td>
                     <td className="num-cell">
                       {fmt(exp.amount)}
@@ -307,7 +376,7 @@ export default function ExpensesSection({ expenses, paymentMethods, payPeriodsPe
                     <td>
                       {exp.paymentDates.length > 0
                         ? exp.paymentDates.map((d, i) => (
-                          <span key={i} className="date-tag read-only">{d}</span>
+                          <span key={i} className="date-tag read-only">{formatDate(d, exp.frequency)}</span>
                         ))
                         : <span className="muted">—</span>}
                     </td>
@@ -335,7 +404,7 @@ export default function ExpensesSection({ expenses, paymentMethods, payPeriodsPe
           </tbody>
           <tfoot>
             <tr className="totals-foot">
-              <td colSpan={3}><strong>Monthly Total</strong></td>
+              <td colSpan={4}><strong>Monthly Total</strong></td>
               <td className="monthly-cell">
                 <strong>{fmt(visible.reduce((s, e) => s + toMonthly(e, payPeriodsPerYear), 0))}</strong>
               </td>
