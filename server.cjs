@@ -104,6 +104,11 @@ try {
   }
 }
 
+// Strip whitespace, control chars (incl. NUL) and non-ASCII that make the key an invalid HTTP header value
+function sanitizeApiKey(key) {
+  return typeof key === 'string' ? key.replace(/[^\x21-\x7E]/g, '') : ''
+}
+
 app.get('/api/config', (_req, res) => {
   const cfg = loadConfig()
   res.json({ dataPath: getDataFile(), hasApiKey: !!cfg.anthropicApiKey })
@@ -117,8 +122,9 @@ app.post('/api/config', (req, res) => {
     if (typeof anthropicApiKey !== 'string') {
       return res.status(400).json({ error: 'anthropicApiKey must be a string' })
     }
-    saveConfig({ ...cfg, anthropicApiKey: anthropicApiKey.trim() })
-    if (!dataPath) return res.json({ ok: true, dataPath: getDataFile(), hasApiKey: !!anthropicApiKey.trim() })
+    const cleanKey = sanitizeApiKey(anthropicApiKey)
+    saveConfig({ ...cfg, anthropicApiKey: cleanKey })
+    if (!dataPath) return res.json({ ok: true, dataPath: getDataFile(), hasApiKey: !!cleanKey })
   }
 
   if (!dataPath || typeof dataPath !== 'string') {
@@ -136,7 +142,8 @@ app.post('/api/config', (req, res) => {
 
 app.post('/api/chat', async (req, res) => {
   const cfg = loadConfig()
-  if (!cfg.anthropicApiKey) {
+  const apiKey = sanitizeApiKey(cfg.anthropicApiKey)
+  if (!apiKey) {
     return res.status(400).json({ error: 'Claude API key not configured. Add it in Settings (⚙).' })
   }
 
@@ -150,7 +157,7 @@ app.post('/api/chat', async (req, res) => {
   res.setHeader('Connection', 'keep-alive')
 
   try {
-    const client = new Anthropic({ apiKey: cfg.anthropicApiKey })
+    const client = new Anthropic({ apiKey })
     const systemPrompt = `You are a personal finance assistant. The user has shared their financial data with you. Be concise, accurate, and actionable. Use specific numbers from the user's data when relevant. Format numbers as currency where appropriate.
 
 When the user asks about specific purchases, merchants, or wants to find transactions by name or description, use the search_transactions tool.
