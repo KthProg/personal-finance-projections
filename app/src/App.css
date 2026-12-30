@@ -953,7 +953,11 @@ input[type="checkbox"] { width: 14px; height: 14px; cursor: pointer; accent-colo
   bottom: 80px;
   right: 24px;
   width: 380px;
+  max-width: calc(100vw - 48px);
   height: 530px;
+  /* 80px bottom offset + 16px gap above, so the header never leaves the viewport */
+  max-height: calc(100vh - 96px);
+  max-height: calc(100dvh - 96px);
   background: var(--bg2);
   border: 1px solid var(--border);
   border-radius: 12px;
